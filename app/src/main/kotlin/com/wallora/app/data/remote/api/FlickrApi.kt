@@ -1,6 +1,7 @@
 package com.wallora.app.data.remote.api
 
 import com.wallora.app.data.remote.dto.FlickrSearchResponse
+import com.wallora.app.data.remote.dto.FlickrSizesResponse
 import retrofit2.http.GET
 import retrofit2.http.Query
 
@@ -31,9 +32,20 @@ interface FlickrApi {
         @Query("page") page: Int,
     ): FlickrSearchResponse
 
+    /** All available sizes of one photo (labels like "Original", "Large 2048", "Large 1600"). */
+    @GET("services/rest/")
+    suspend fun getSizes(
+        @Query("method") method: String,
+        @Query("format") format: String,
+        @Query("nojsoncallback") noJsonCallback: Int,
+        @Query("api_key") apiKey: String,
+        @Query("photo_id") photoId: String,
+    ): FlickrSizesResponse
+
     companion object {
         const val PAGE_SIZE = 20
         const val METHOD_SEARCH = "flickr.photos.search"
+        const val METHOD_GET_SIZES = "flickr.photos.getSizes"
         const val FORMAT = "json"
         const val NO_JSON_CALLBACK = 1
         const val SAFE_SEARCH = 1         // safe content only
