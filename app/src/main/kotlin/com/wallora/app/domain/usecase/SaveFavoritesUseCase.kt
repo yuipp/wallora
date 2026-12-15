@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
 import android.util.Log
+import com.wallora.app.data.remote.FlickrSource
 import com.wallora.app.data.remote.PixabaySource
 import com.wallora.app.di.ApplicationScope
 import com.wallora.app.domain.model.SourceId
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -42,13 +44,17 @@ data class SaveProgress(
  *   (it still stops if Android kills the process).
  * - Images already saved earlier (same file name in Pictures/Wallora) are skipped, so the
  *   action can be repeated safely after a partial run.
- * - Pixabay URLs expire after 24h, so a failed Pixabay download is retried once with a fresh
- *   URL looked up by image ID.
+ * - Saves the highest resolution available, not the reduced size used for wallpapers:
+ *   Unsplash `raw`, Pexels `original`, Flickr "Original" (else largest), Pixabay original/Full HD
+ *   when the API key has full access (else 1280 px). Wallhaven and Reddit are already original.
+ *   If a better URL fails, the stored URL is used as a fallback.
+ * - Pixabay URLs expire after 24h, so Pixabay URLs are always looked up fresh by image ID.
  */
 @Singleton
 class SaveFavoritesUseCase @Inject constructor(
     @ApplicationContext private val context: Context,
     private val pixabaySource: PixabaySource,
+    private val flickrSource: FlickrSource,
     private val okHttpClient: OkHttpClient,
     @ApplicationScope private val appScope: CoroutineScope,
 ) {
@@ -103,10 +109,10 @@ class SaveFavoritesUseCase @Inject constructor(
         val baseName = "${wallpaper.sourceId.name.lowercase()}_${wallpaper.id}"
         if (alreadySaved(baseName)) return Outcome.SKIPPED
 
-        var response = fetch(wallpaper.fullUrl)
-        if (response == null && wallpaper.sourceId == SourceId.PIXABAY) {
-            val fresh = pixabaySource.fetchById(wallpaper.id)
-            if (fresh != null) response = fetch(fresh.fullUrl)
+        var response: Response? = null
+        for (url in originalUrlCandidates(wallpaper)) {
+            response = fetch(url)
+            if (response != null) break
         }
         if (response == null) return Outcome.FAILED
 
@@ -137,6 +143,36 @@ class SaveFavoritesUseCase @Inject constructor(
                 throw e
             }
         }
+    }
+
+    /** URLs to try, best quality first; the stored [Wallpaper.fullUrl] is always the last resort. */
+    private suspend fun originalUrlCandidates(w: Wallpaper): List<String> {
+        val better: List<String> = try {
+            when (w.sourceId) {
+                SourceId.UNSPLASH -> listOf(unsplashRaw(w.fullUrl))
+                SourceId.PEXELS -> listOf(w.fullUrl.substringBefore('?'))
+                SourceId.PIXABAY -> pixabaySource.fetchOriginalUrls(w.id)
+                SourceId.FLICKR -> listOfNotNull(flickrSource.fetchOriginalUrl(w.id))
+                else -> emptyList() // Wallhaven, Reddit: stored URL is already the original
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Original-size lookup failed for ${w.globalKey}: $e")
+            emptyList()
+        }
+        return (better + w.fullUrl).distinct()
+    }
+
+    /**
+     * Unsplash `raw` = photo path + `ixid` only (per Unsplash docs); the stored URL carries
+     * resize params (w=1440, q=85, ...) that cap the size. `ixid` must be kept.
+     */
+    private fun unsplashRaw(url: String): String {
+        val parsed = url.toHttpUrlOrNull() ?: return url
+        val builder = parsed.newBuilder().query(null)
+        parsed.queryParameter("ixid")?.let { builder.addQueryParameter("ixid", it) }
+        return builder.build().toString()
     }
 
     /** Successful response for [url], or null (response closed) on HTTP error / network error. */
