@@ -56,6 +56,24 @@ class PixabaySource @Inject constructor(
         }
     }
 
+    /**
+     * Fresh download URLs for one image, best quality first: original (`imageURL`), Full HD
+     * (`fullHDURL`), then 1280 px (`largeImageURL`). The first two exist only when the API key
+     * has Pixabay's "full API access"; otherwise 1280 px is the maximum Pixabay returns.
+     */
+    suspend fun fetchOriginalUrls(id: String): List<String> {
+        val key = userKeyCache.effectivePixabayKey
+        if (key.isBlank()) return emptyList()
+        return try {
+            val hit = api.byIds(key = key, ids = id, perPage = 3).hits.firstOrNull() ?: return emptyList()
+            listOf(hit.imageURL, hit.fullHDURL, hit.largeImageURL).filter { it.isNotBlank() }
+        } catch (e: HttpException) {
+            if (e.code() == 429) throw e
+            Log.w(TAG, "Original URL lookup rejected: HTTP ${e.code()} id=$id body=${e.errorBodyText()}")
+            emptyList()
+        }
+    }
+
     private fun HttpException.errorBodyText(): String =
         try { response()?.errorBody()?.string()?.take(300).orEmpty() } catch (_: Exception) { "" }
 

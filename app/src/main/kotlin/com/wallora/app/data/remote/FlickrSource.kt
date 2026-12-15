@@ -32,6 +32,26 @@ class FlickrSource @Inject constructor(
         return fetchPage(query, pageNum, null)
     }
 
+    /**
+     * URL of the largest version Flickr offers for [photoId]: the original where the owner
+     * allows it (Flickr only returns it "where permissions allow"), else 2048 / 1600 / 1024 px.
+     * Null if the lookup fails or no size is returned.
+     */
+    suspend fun fetchOriginalUrl(photoId: String): String? {
+        val key = userKeyCache.effectiveFlickrKey
+        if (key.isBlank()) return null
+        val sizes = api.getSizes(
+            method = FlickrApi.METHOD_GET_SIZES,
+            format = FlickrApi.FORMAT,
+            noJsonCallback = FlickrApi.NO_JSON_CALLBACK,
+            apiKey = key,
+            photoId = photoId,
+        ).sizes.size
+        val byLabel = sizes.associateBy { it.label }
+        return listOf("Original", "Large 2048", "Large 1600", "Large")
+            .firstNotNullOfOrNull { label -> byLabel[label]?.source?.takeIf { it.isNotBlank() } }
+    }
+
     private suspend fun fetchPage(query: String, pageNum: Int, category: Category?): Page<Wallpaper> {
         val key = userKeyCache.effectiveFlickrKey
         val resp = api.search(
