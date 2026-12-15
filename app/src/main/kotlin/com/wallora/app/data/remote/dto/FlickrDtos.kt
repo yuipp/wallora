@@ -36,3 +36,21 @@ data class FlickrPhoto(
     @SerialName("height_m") val heightM: String = "0",
     @SerialName("width_m") val widthM: String = "0",
 )
+
+/** flickr.photos.getSizes — width/height are omitted on purpose (Flickr mixes strings and ints). */
+@Serializable
+data class FlickrSizesResponse(
+    val sizes: FlickrSizes = FlickrSizes(),
+    val stat: String = "",
+)
+
+@Serializable
+data class FlickrSizes(
+    val size: List<FlickrSize> = emptyList(),
+)
+
+@Serializable
+data class FlickrSize(
+    val label: String = "",
+    val source: String = "",
+)
